@@ -329,3 +329,57 @@ Issues and pull requests are welcome. Branch from `main`, run `make ci` (it runs
 [Apache License 2.0](LICENSE).
 
 <sub>Keywords: payment orchestration, payment gateway aggregator, payment router, webhook router, IPN, Razorpay, Stripe, Cashfree, PayU, Zoho Payments, Whop, GST invoice, e-invoice, UPI AutoPay, e-mandate, subscription billing, refunds, disputes, reconciliation, self-hosted, open source, Go, SQLite, PostgreSQL, Hyperswitch alternative.</sub>
+
+## PayMux Thai Gateway local demo
+
+Use the Go version declared in `go.mod`, Bun, Bash 4 or newer for the upstream
+release checks, and Tesseract with `eng` and `tha` language data. On macOS,
+Homebrew packages are `go`, `bun`, `bash`, `tesseract`, and `tesseract-lang`.
+On Debian/Ubuntu the OCR packages are `tesseract-ocr`, `tesseract-ocr-eng`, and
+`tesseract-ocr-tha`.
+
+```sh
+bash scripts/thai-demo.sh check
+bash scripts/thai-demo.sh build
+bash scripts/thai-demo.sh smoke-thai
+bash scripts/thai-demo.sh start
+```
+
+Open `http://127.0.0.1:18080/setup` and use the setup code printed by the local
+server. Then open `http://127.0.0.1:18080/dashboard` and select test mode.
+Create a PromptPay provider for the test app with a synthetic recipient.
+Create a THB payment with `POST /v1/payments` using the test API key and
+follow the returned `checkout_url`. Amounts are in satang. Stop the server
+with Ctrl-C and keep its master key alongside the SQLite database under
+`data/thai-demo`. Set `PAYMUX_DEMO_PORT`, `PAYMUX_DEMO_INTERNAL_PORT`, or
+`PAYMUX_DEMO_DIR` to run a second local instance.
+
+The smoke test starts a separate server and database, checks the existing
+simulator flow, then exercises PromptPay checkout, both evidence types,
+Tesseract and QR decoding with a bundled synthetic slip, simulated
+verification, duplicate reference rejection, and signed webhook delivery.
+Set `PAYMUX_TEST_POSTGRES_URL` and put `psql` on PATH to also run the smoke test
+against a scratch PostgreSQL schema. Use `make test` for Go regression tests and
+`bash scripts/ci.sh browser` for dashboard browser tests.
+
+The demo uses one device bearer token per provider account at
+`POST /integrations/promptpay/device/{account}` with JSON evidence of type
+`sms` or `notification`. The payment detail page provides slip upload and
+simulated verification. Before a live rollout, complete signed device
+enrollment and nonce handling, bank-specific parser validation, authoritative
+statement reconciliation, and merchant isolation and concurrency QA.
+
+### Verification gates
+
+| Gate | Repeatable check | Coverage to complete |
+| --- | --- | --- |
+| G01 | Run `scripts/smoke.sh` from the pinned upstream checkout, then run `make test` and dashboard browser tests. | Record results for the same commit used as the base. |
+| G02 | Run `bash scripts/thai-demo.sh smoke-thai` for THB checkout and `go test ./connectors/promptpay` for payload tests. | Account routing, expiry, and bank-transfer instructions. |
+| G03 | The Thai smoke sends synthetic device events with valid and invalid credentials and repeats each event. | Signed device enrollment, nonce persistence, form submissions, revocation, heartbeat, and validated bank-specific fixtures. |
+| G04 | The Thai smoke uploads the bundled PNG through the dashboard and checks the decoded QR and OCR-derived amount. | Upload limits, timeouts, duplicate references, and merchant isolation. |
+| G05 | The Thai smoke checks pending evidence, simulated settlement, one signed webhook, and a rejected duplicate bank reference. | Ambiguous matches, concurrent allocation, authoritative statement reconciliation, and ledger verification for Thai payments. |
+| G06 | Run `bash scripts/ci.sh browser` for the existing dashboard flows. | Thai bank account, device, inbox, matching, reconciliation, and RBAC browser flows. |
+| G07 | Keep future USDT integrations on the connector boundary. | Design asset precision, chain confirmation policy, and transfer identity before implementation. |
+
+Krungsri, KBank, SCB, Krungthai, Bangkok Bank, and TTB formats are
+`UNVERIFIED` until each parser is tested against redacted bank messages.

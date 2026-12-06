@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -219,6 +220,7 @@ func main() {
 	base := flag.String("base", "", "base URL of the running Paymux")
 	code := flag.String("code", "", "the first-run setup code from the server log")
 	freePort := flag.Bool("free-port", false, "print a free TCP port on 127.0.0.1 and exit")
+	thaiSlip := flag.String("thai-slip", "", "synthetic PNG slip for the PromptPay smoke test")
 	flag.Parse()
 	if *freePort {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -462,5 +464,85 @@ func main() {
 	})
 	expect(str((*p3)["status"]) != "succeeded" && str(get(*p3, "attempts", 0, "failure_code")) == "simulated_failure", "failed payment: %v", *p3)
 
+	if *thaiSlip != "" {
+		step("create a PromptPay test provider and THB payment")
+		token := "synthetic-smoke-device-token-00001"
+		_, header, _ := dashboardPost("/dashboard/providers", form(
+			"connector", "promptpay", "name", "PromptPay smoke", "mode", "test", "app_id", appID,
+			"currency", "THB", "purpose", "one_time", "cfg_recipient_type", "mobile", "cfg_recipient", "0800000000",
+			"cfg_device_token", token, "cfg_sms_sender", "SMOKE-BANK", "cfg_notification_package", "example.smoke.bank"),
+			"/dashboard/providers/new?connector=promptpay")
+		account := strings.TrimPrefix(header.Get("Location"), "/dashboard/providers/")
+		expect(strings.HasPrefix(account, "pa_"), "PromptPay provider account was not created")
+		createThai := func(ref string) (string, string) {
+			out := call("POST", "/v1/payments", map[string]any{
+				"amount": 12345, "currency": "THB", "order_ref": ref, "return_url": "https://shop.example.com/thanks",
+				"customer": map[string]any{"name": "Synthetic Smoke Customer", "email": "thai-smoke@example.com", "billing": map[string]any{"country": "IN", "state_code": "29"}},
+			}, 201)
+			p := jsonMap(out.body)
+			checkout, err := url.Parse(str(p["checkout_url"]))
+			expect(err == nil, "invalid Thai checkout URL")
+			redirect := c.get(checkout.RequestURI())
+			next, err := url.Parse(redirect.header.Get("Location"))
+			expect(err == nil && redirect.status == 303 && strings.HasPrefix(next.Path, "/promptpay/"), "PromptPay redirect: %d %q", redirect.status, redirect.header.Get("Location"))
+			page := c.get(next.RequestURI())
+			expect(page.status == 200 && strings.Contains(page.text(), "123.45") && strings.Contains(page.text(), "PromptPay payment QR code"), "PromptPay checkout: %d", page.status)
+			id := str(p["id"])
+			state := payment(id)
+			expect(str(state["status"]) != "succeeded", "test payment settled before verification")
+			return id, str(get(state, "attempts", 0, "id"))
+		}
+		id, attempt := createThai("thai-smoke")
+		path := "/dashboard/payments/" + id
+		step("authenticate synthetic SMS and notification evidence")
+		hook := "/integrations/promptpay/device/" + account
+		for _, source := range []struct{ name, sender string }{{"sms", "SMOKE-BANK"}, {"notification", "example.smoke.bank"}} {
+			raw, _ := json.Marshal(map[string]any{"source": source.name, "sender": source.sender, "text": "Received 123.45 THB", "observed_at": time.Now().UnixMilli()})
+			headers := map[string]string{"Content-Type": "application/json", "Authorization": "Bearer invalid"}
+			expect(api.do("POST", hook, raw, headers).status == 401, "invalid device credential accepted")
+			headers["Authorization"] = "Bearer " + token
+			for range 2 {
+				expect(api.do("POST", hook, raw, headers).status == 204, "device event or retry failed")
+			}
+		}
+		expect(str(payment(id)["status"]) != "succeeded", "device evidence settled payment")
+		review := c.get(path)
+		expect(review.status == 200 && strings.Count(review.text(), "sms ·") == 2 &&
+			strings.Count(review.text(), "notification ·") == 2, "expected one matched item per source after retries")
+		step("upload a synthetic slip through the real OCR and QR pipeline")
+		image, err := os.ReadFile(*thaiSlip)
+		expect(err == nil, "read synthetic slip: %v", err)
+		var body bytes.Buffer
+		upload := multipart.NewWriter(&body)
+		err = upload.WriteField("csrf", csrfOf(review.text()))
+		expect(err == nil, "construct CSRF field: %v", err)
+		err = upload.WriteField("attempt", attempt)
+		expect(err == nil, "construct attempt field: %v", err)
+		part, err := upload.CreateFormFile("slip", "synthetic.png")
+		expect(err == nil, "construct upload: %v", err)
+		_, err = part.Write(image)
+		expect(err == nil, "write synthetic slip: %v", err)
+		err = upload.Close()
+		expect(err == nil, "finalize upload: %v", err)
+		res := c.do("POST", path+"/promptpay/slip", body.Bytes(), map[string]string{"Content-Type": upload.FormDataContentType()})
+		expect(res.status == 200 && strings.Contains(res.text(), "Slip read."), "slip upload: %d", res.status)
+		expect(strings.Contains(res.text(), "QR <code>PAYMUX-SYNTHETIC-TEST</code>"), "slip QR decoding produced no result")
+		expect(str(payment(id)["status"]) != "succeeded", "slip evidence settled payment")
+		step("simulate test settlement and verify signed webhook and duplicate reference rejection")
+		dashboardPost(path+"/promptpay/verify", form("attempt", attempt, "amount", "123.45", "reference", "SYNTHETIC1234"), path)
+		settled := payment(id)
+		expect(str(settled["status"]) == "succeeded" && num(settled["amount_received"]) == 12345, "Thai payment not settled")
+		delivery := waitFor("Thai payment.succeeded webhook", func() *delivery {
+			return rcv.find(func(j map[string]any) bool {
+				return str(j["type"]) == "payment.succeeded" && str(get(j, "data", "object", "id")) == id
+			})
+		})
+		expect(verifySignature(secret, delivery.header, delivery.body), "Thai payment webhook signature did not verify")
+		otherID, otherAttempt := createThai("thai-smoke-duplicate")
+		otherPath := "/dashboard/payments/" + otherID
+		replay := c.postForm(otherPath+"/promptpay/verify", form("csrf", csrfOf(c.get(otherPath).text()),
+			"attempt", otherAttempt, "amount", "123.45", "reference", "SYNTHETIC1234"))
+		expect(replay.status == 409 && str(payment(otherID)["status"]) != "succeeded", "duplicate settlement was not rejected: %d", replay.status)
+	}
 	fmt.Println("SMOKE OK")
 }

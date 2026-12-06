@@ -88,7 +88,7 @@ run_one() {
 		exit 1
 	fi
 
-	if ! bin/smoke -base "http://127.0.0.1:$port" -code "$code"; then
+	if ! bin/smoke -base "http://127.0.0.1:$port" -code "$code" -thai-slip "${PAYMUX_SMOKE_THAI_SLIP:-}"; then
 		echo >&2
 		echo "smoke: FAILED on $db; the last 60 lines of the server log:" >&2
 		tail -60 "$tmp/server.log" >&2
