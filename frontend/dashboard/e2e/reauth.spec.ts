@@ -1,7 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test, type Page } from "./fixtures";
 import { OWNER_EMAIL, OWNER_PASSWORD } from "./global-setup";
 
@@ -13,30 +10,16 @@ async function login(page: Page) {
   await page.waitForURL(/\/dashboard\/(overview)?$/);
 }
 
-// The hub runs on a throw-away data directory; the newest one is ours.
-function hubDB(): string {
-  const dirs = readdirSync(tmpdir())
-    .filter((n) => n.startsWith("paymux-e2e-"))
-    .map((n) => join(tmpdir(), n))
-    .filter((p) => {
-      try {
-        return statSync(join(p, "paymux.db")).isFile();
-      } catch {
-        return false;
-      }
-    })
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  return join(dirs[0], "paymux.db");
-}
-
 // Makes every session look confirmed 16 hours ago (the limit is 12).
 function ageSessions() {
+  const database = process.env.PAYMUX_E2E_SQLITE_PATH;
+  if (!database) throw new Error("The browser test database path was not provided by global setup");
   execFileSync("python3", [
     "-I",
     "-c",
     "import sqlite3,sys,time;c=sqlite3.connect(sys.argv[1],timeout=10);" +
       "c.execute('update sessions set authenticated_at=?',(int((time.time()-16*3600)*1000),));c.commit()",
-    hubDB(),
+    database,
   ]);
 }
 

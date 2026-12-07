@@ -306,8 +306,11 @@ func main() {
 	secret := html.UnescapeString(m[1]) // html/template writes + as &#43;
 
 	api := newClient(*base) // a separate client, so no cookies: API key only
-	call := func(method, path string, body any, want int) reply {
+	call := func(method, path string, body any, want int, idempotencyKey ...string) reply {
 		hdr := map[string]string{"Authorization": "Bearer " + apiKey}
+		if len(idempotencyKey) > 0 {
+			hdr["Idempotency-Key"] = idempotencyKey[0]
+		}
 		var raw []byte
 		if body != nil {
 			hdr["Content-Type"] = "application/json"
@@ -320,12 +323,16 @@ func main() {
 		return out
 	}
 	createPayment := func(amount int) (string, *url.URL) {
-		out := call("POST", "/v1/payments", map[string]any{
+		payload := map[string]any{
 			"amount": amount, "currency": "INR", "order_ref": fmt.Sprintf("smoke-%d", amount), "description": "Smoke test",
 			"return_url": "https://shop.example.com/thanks",
 			"customer": map[string]any{"external_ref": "smoke-user", "name": "Asha Rao", "email": "asha@example.com",
-				"billing": map[string]any{"state_code": "29", "country": "IN"}}}, 201)
-		p := jsonMap(out.body)
+				"billing": map[string]any{"state_code": "29", "country": "IN"}}}
+		key := fmt.Sprintf("smoke-create-%d", amount)
+		first := call("POST", "/v1/payments", payload, 201, key)
+		replay := call("POST", "/v1/payments", payload, 201, key)
+		p := jsonMap(first.body)
+		expect(str(p["id"]) != "" && str(jsonMap(replay.body)["id"]) == str(p["id"]), "payment replay returned a different ID")
 		u, err := url.Parse(str(p["checkout_url"]))
 		expect(err == nil, "checkout_url %v", p["checkout_url"])
 		return str(p["id"]), u
@@ -335,6 +342,16 @@ func main() {
 	step("create a payment through the API")
 	pid, checkout := createPayment(49900)
 	expect(checkout.Path == "/pay/"+pid, "checkout_url %v", checkout)
+
+	step("a different app's API key cannot read this payment")
+	_, otherApp, _ := dashboardPost("/dashboard/apps", form("name", "Other Smoke Shop", "slug", "other-smoke-shop"), "/dashboard/apps")
+	otherPath := otherApp.Get("Location")
+	expect(strings.HasPrefix(otherPath, "/dashboard/apps/app_"), "second app was not created")
+	_, _, otherPage := dashboardPost(otherPath+"/keys", form("mode", "test", "scope", "payments:read"), otherPath)
+	otherKey := regexp.MustCompile(`pmx_test_sk_[A-Za-z0-9]+`).FindString(otherPage)
+	expect(otherKey != "", "the second app's key was not revealed")
+	denied := api.do("GET", "/v1/payments/"+pid, nil, map[string]string{"Authorization": "Bearer " + otherKey})
+	expect(denied.status == 404, "another app read attempt returned %d, want 404", denied.status)
 
 	step("the pay page sends the customer to the simulator")
 	r = c.get(checkout.Path + "?" + checkout.RawQuery)

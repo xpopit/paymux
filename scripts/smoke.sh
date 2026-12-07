@@ -18,6 +18,7 @@ go build -o bin/smoke ./scripts/smoke
 
 free_port() { bin/smoke -free-port; }
 
+psql_cmd="${PAYMUX_SMOKE_PSQL:-psql}"
 pid=""
 tmp=""
 schema=""
@@ -27,7 +28,7 @@ cleanup() {
 		wait "$pid" 2>/dev/null || true
 	fi
 	if [ -n "$schema" ]; then
-		psql "$PAYMUX_TEST_POSTGRES_URL" -q -c "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" >/dev/null 2>&1 || true
+		"$psql_cmd" "$PAYMUX_TEST_POSTGRES_URL" -q -c "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" >/dev/null 2>&1 || true
 	fi
 	[ -n "$tmp" ] && rm -rf "$tmp"
 	return 0
@@ -45,7 +46,7 @@ run_one() {
 	key="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
 	if [ "$db" = postgres ]; then
 		schema="smoke_$(date +%s)_$$"
-		psql "$PAYMUX_TEST_POSTGRES_URL" -q -c "CREATE SCHEMA \"$schema\"" >/dev/null
+		"$psql_cmd" "$PAYMUX_TEST_POSTGRES_URL" -q -c "CREATE SCHEMA \"$schema\"" >/dev/null
 		case "$PAYMUX_TEST_POSTGRES_URL" in
 		*\?*) url="${PAYMUX_TEST_POSTGRES_URL}&search_path=$schema" ;;
 		*) url="${PAYMUX_TEST_POSTGRES_URL}?search_path=$schema" ;;
@@ -99,19 +100,24 @@ run_one() {
 	wait "$pid" 2>/dev/null || true
 	pid=""
 	if [ -n "$schema" ]; then
-		psql "$PAYMUX_TEST_POSTGRES_URL" -q -c "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" >/dev/null 2>&1 || true
+		"$psql_cmd" "$PAYMUX_TEST_POSTGRES_URL" -q -c "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" >/dev/null 2>&1 || true
 		schema=""
 	fi
 	rm -rf "$tmp"
 	tmp=""
 }
 
-run_one sqlite
+if [ "${PAYMUX_SMOKE_POSTGRES_ONLY:-}" = 1 ]; then
+	: "${PAYMUX_TEST_POSTGRES_URL:?Set the PostgreSQL test URL}"
+else
+	run_one sqlite
+fi
 if [ -n "${PAYMUX_TEST_POSTGRES_URL:-}" ] && [ "${PAYMUX_SMOKE_SQLITE_ONLY:-}" != 1 ]; then
-	if command -v psql >/dev/null; then
+	if command -v "$psql_cmd" >/dev/null; then
 		run_one postgres
 	else
-		echo "smoke: PAYMUX_TEST_POSTGRES_URL is set but psql is not installed; skipping the PostgreSQL run" >&2
+		echo "smoke: PostgreSQL was requested but its psql command is unavailable" >&2
+		exit 1
 	fi
 fi
 echo

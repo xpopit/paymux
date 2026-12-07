@@ -98,6 +98,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     throw err;
   }
   server.removeAllListeners("exit");
+  process.env.PAYMUX_E2E_SQLITE_PATH = join(dataDir, "paymux.db");
 
   return async () => {
     server.kill("SIGTERM");
