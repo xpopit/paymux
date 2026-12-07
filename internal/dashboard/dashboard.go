@@ -42,6 +42,7 @@ import (
 	"github.com/velixio/paymux/internal/settings"
 	"github.com/velixio/paymux/internal/store"
 	"github.com/velixio/paymux/internal/subscriptions"
+	"github.com/velixio/paymux/internal/thaipay"
 	"github.com/velixio/paymux/internal/web"
 	"github.com/velixio/paymux/pkg/connector"
 )
@@ -97,7 +98,8 @@ type Options struct {
 	// believed when working out the client address.
 	TrustedProxies []netip.Prefix
 
-	Core *core.Service
+	Core    *core.Service
+	ThaiPay *thaipay.Service
 	// PaymentSync fetches the authoritative latest state for a payment attempt.
 	// It is optional so reduced dashboard/test configurations can omit provider
 	// access entirely.
@@ -321,7 +323,7 @@ func (d *Dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		limit = 3*disputes.MaxEvidenceBytes + 1<<20 // up to three files of 10 MiB
 	case r.URL.Path == prefix+"/appearance/themes/import":
 		limit = themeImportMax + 16<<10 // the file plus the form's other fields
-	case isUploadPath(r.URL.Path):
+	case isUploadPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, prefix+"/payments/") && strings.HasSuffix(r.URL.Path, "/promptpay/slip"):
 		limit = maxUploadBytes + 64<<10
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)

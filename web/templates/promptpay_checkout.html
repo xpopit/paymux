@@ -1,0 +1,13 @@
+{{define "title"}}Pay with PromptPay{{end}}
+{{define "head"}}{{with .PromptPay}}{{if not .Expired}}<meta http-equiv="refresh" content="10">{{end}}{{end}}{{end}}
+{{define "content"}}{{with .PromptPay}}
+<h1>PromptPay test checkout · ฿{{.Amount}}</h1>
+{{if .Expired}}
+<p>This test checkout has expired.</p>
+{{else}}
+<p>Demo QR. Use a QR decoder to inspect it. Do not send money.</p>
+<svg class="qr" viewBox="0 0 {{.QRBox}} {{.QRBox}}" role="img" aria-label="PromptPay payment QR code" shape-rendering="crispEdges" width="240" height="240"><rect width="{{.QRBox}}" height="{{.QRBox}}" fill="#fff"/><path d="{{.QRPath}}" fill="#000"/></svg>
+<p>This page updates after simulated verification.</p>
+{{end}}
+<p><a href="{{.ReturnURL}}">Check payment status</a></p>
+{{end}}{{end}}

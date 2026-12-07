@@ -138,7 +138,14 @@ type PayPage struct {
 	// the simulator's hosted page
 	Sim *SimPage
 	// the crypto checkout page
-	Crypto *CryptoPage
+	Crypto    *CryptoPage
+	PromptPay *PromptPayPage
+}
+
+type PromptPayPage struct {
+	Amount, ReturnURL, QRPath string
+	QRBox                     int
+	Expired                   bool
 }
 
 // CryptoPage is what the crypto checkout page shows: a coin picker until the

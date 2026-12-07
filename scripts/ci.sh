@@ -38,8 +38,14 @@ step() { printf '\n==> %s\n' "$*"; }
 
 s_trailers() {
 	step "no attribution trailers in commit messages"
-	if git log --format=%B HEAD | grep -qiE '^(co-authored-by|signed-off-by|generated-by):'; then
-		git log --format='%h %s' -i -E --grep='^(co-authored-by|signed-off-by|generated-by):' HEAD >&2
+	# The inherited history contains upstream attribution trailers. Keep that
+	# history intact and enforce the rule for commits added after the Thai baseline.
+	local baseline=f49ed7b2c0c1383b0bb3a53b4cab405937990e08 range=HEAD
+	if git merge-base --is-ancestor "$baseline" HEAD; then
+		range="$baseline..HEAD"
+	fi
+	if git log --format=%B "$range" | grep -qiE '^(co-authored-by|signed-off-by|generated-by):'; then
+		git log --format='%h %s' -i -E --grep='^(co-authored-by|signed-off-by|generated-by):' "$range" >&2
 		echo "commit messages must not carry attribution trailers" >&2
 		exit 1
 	fi
@@ -60,7 +66,7 @@ s_react() {
 }
 
 s_playwright() {
-	(cd frontend && bunx playwright install chromium-headless-shell >/dev/null)
+	(cd frontend && bun x playwright install chromium-headless-shell >/dev/null)
 }
 
 s_website() {

@@ -40,6 +40,11 @@ for t in $TARGETS; do
     *) echo "release: unsupported target '$t' (supported: $SUPPORTED)" >&2; exit 2 ;;
   esac
 done
+if ! command -v bun >/dev/null 2>&1; then
+  echo "release: put Bun (see frontend/package.json for the pinned version) on PATH" >&2
+  exit 127
+fi
+
 # --ignore-scripts: a dependency's install script must not run with the release job's token and signing identity.
 bun install --cwd frontend --frozen-lockfile --ignore-scripts
 bun run --cwd frontend typecheck
@@ -52,9 +57,9 @@ OUT="$(cd "$OUT" && pwd)"
 
 # Reproducible archives: fixed timestamps (the commit's), no owner information.
 EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
-TAR_OPTS=()
+TAR_OPTS=(-czf)
 if tar --version 2>/dev/null | grep -q 'GNU tar'; then
-  TAR_OPTS=(--sort=name --owner=0 --group=0 --numeric-owner "--mtime=@${EPOCH}")
+  TAR_OPTS=(--sort=name --owner=0 --group=0 --numeric-owner "--mtime=@${EPOCH}" -czf)
 fi
 
 stage="$(mktemp -d)"
@@ -71,7 +76,7 @@ for t in $TARGETS; do
     -o "$stage/$name/paymux" ./cmd/paymux
   cp LICENSE NOTICE "$stage/$name/" 2>/dev/null || true
   # Entries are at the top level of the archive: paymux, LICENSE, NOTICE.
-  (cd "$stage/$name" && tar "${TAR_OPTS[@]}" -czf "$OUT/$name.tar.gz" paymux $(ls LICENSE NOTICE 2>/dev/null))
+  (cd "$stage/$name" && tar "${TAR_OPTS[@]}" "$OUT/$name.tar.gz" paymux $(ls LICENSE NOTICE 2>/dev/null))
   # The same archive without the version in its name, for the stable links
   # https://github.com/<owner>/<repo>/releases/latest/download/paymux_<os>_<arch>.tar.gz.
   # A copy, listed in SHA256SUMS below like the others, so the signature and the

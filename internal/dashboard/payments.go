@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/velixio/paymux/connectors/promptpay"
 	"github.com/velixio/paymux/connectors/simulator"
 	"github.com/velixio/paymux/internal/authz"
 	"github.com/velixio/paymux/internal/core"
@@ -111,6 +112,7 @@ type payDetail struct {
 	// the ones a dispute can be simulated on.
 	SimAttempts []attemptOpt
 	CanSimulate bool
+	PromptPay   []promptPayReview
 	// Money is the breakdown of what came in and what the provider kept.
 	Money moneyView
 	// Alerts are what needs a look first: a review, a block, a failure,
@@ -554,6 +556,19 @@ func (d *Dashboard) renderPayment(w http.ResponseWriter, r *http.Request, s *ses
 		}
 		if a.Status == string(state.AttemptCaptured) && !a.Duplicate && p.Mode == "test" && connectorOf[a.ProviderAccountID] == simulator.Name {
 			det.SimAttempts = append(det.SimAttempts, attemptOpt{ID: a.ID, Label: a.ID + " - " + fmtMoney(a.AmountReceived, a.CurrencyReceived)})
+		}
+	}
+	if d.o.ThaiPay != nil && s.can(authz.PaymentCancel) && p.Currency == "THB" && p.Mode == "test" {
+		for _, a := range attempts {
+			if connectorOf[a.ProviderAccountID] != promptpay.Name || a.ProviderOrderID == "" || a.Status == string(state.AttemptCaptured) {
+				continue
+			}
+			matches, err := d.o.ThaiPay.Candidates(ctx, a, p.Amount)
+			if err != nil {
+				d.fail(w, err)
+				return
+			}
+			det.PromptPay = append(det.PromptPay, promptPayReview{AttemptID: a.ID, Matches: matches})
 		}
 	}
 	det.CanRefund = s.can(authz.RefundCreate) && len(det.Pickable) > 0

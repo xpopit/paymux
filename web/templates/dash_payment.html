@@ -46,6 +46,30 @@
 {{if eq .Kind "webhooks"}}<a class="pt-ghost" href="#pt-webhooks">See webhooks</a>{{end}}
 </div>
 </div>{{end}}
+{{if .PromptPay}}
+<section class="pt-panel">
+<h2>PromptPay test verification</h2>
+<p>Use a synthetic transaction reference and amount to simulate verification. SMS, notifications and slips may suggest a match.</p>
+{{range .PromptPay}}
+<h3>Attempt <code>{{.AttemptID}}</code></h3>
+{{if .Matches}}<ul>{{range .Matches}}<li>{{.Source}} · {{.ObservedAt.Format "2006-01-02 15:04 MST"}}{{if .QR}} · QR <code>{{.QR}}</code>{{end}}</li>{{end}}</ul>{{else}}<p>No matching evidence yet.</p>{{end}}
+<form method="post" enctype="multipart/form-data" action="/dashboard/payments/{{$.Pay.ID}}/promptpay/slip">
+{{template "pt_csrf" $.CSRF}}<input type="hidden" name="attempt" value="{{.AttemptID}}">
+<label>Transfer slip <input name="slip" type="file" accept="image/jpeg,image/png" required></label>
+<button class="pt-ghost" type="submit">Read slip</button>
+</form>
+<form method="post" action="/dashboard/payments/{{$.Pay.ID}}/promptpay/verify">
+{{template "pt_csrf" $.CSRF}}<input type="hidden" name="attempt" value="{{.AttemptID}}">
+<label>Bank transaction reference <input class="field" name="reference" minlength="6" maxlength="80" required></label>
+<label>Credited THB amount <input class="field" name="amount" inputmode="decimal" required></label>
+<label>Evidence <select class="field" name="evidence"><option value="">No supporting evidence</option>
+{{range .Matches}}<option value="{{.ID}}">{{.Source}} · {{.ObservedAt.Format "2006-01-02 15:04 MST"}} · {{printf "%.8s" .ID}}</option>{{end}}
+</select></label>
+<button class="btn pt-action" type="submit">Simulate verification</button>
+</form>
+{{end}}
+</section>
+{{end}}
 <div class="pt-columns">
 <div class="pt-mainc">
 <div class="pt-panel pt-main">

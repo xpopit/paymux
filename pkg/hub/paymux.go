@@ -57,6 +57,7 @@ import (
 	"github.com/velixio/paymux/internal/settings"
 	"github.com/velixio/paymux/internal/store"
 	"github.com/velixio/paymux/internal/subscriptions"
+	"github.com/velixio/paymux/internal/thaipay"
 	"github.com/velixio/paymux/internal/web"
 	"github.com/velixio/paymux/pkg/connector"
 )
@@ -476,7 +477,10 @@ func (a *App) Start(ctx context.Context) error {
 	pay.Register(srv)
 	pay.RegisterSim(srv) // base host only: custom domains serve no /sim
 	pay.RegisterCrypto(srv)
+	pay.RegisterPromptPay(srv)
+	thaiPay := &thaipay.Service{DB: db, Flow: flow}
 	srv.HandleFunc("POST /hooks/{provider_account_id}", hooks.ServeHTTP)
+	srv.HandleFunc("POST /integrations/promptpay/device/{account}", thaiPay.Ingest)
 	cspViolations := reg.Counter("paymux_csp_violations_total", "Content-Security-Policy violations reported by browsers on the hosted pages.", "directive")
 	cspReports := web.NewCSPReports(web.CSPReportOptions{Logger: a.log, Count: func(d string) { cspViolations.Inc(d) },
 		ClientIP: func(r *http.Request) string { return clientip.From(r, a.cfg.TrustedProxies) }})
@@ -511,6 +515,7 @@ func (a *App) Start(ctx context.Context) error {
 		checkoutMux := customerRoutes()
 		pay.RegisterSim(paypage.StdMux(checkoutMux))
 		pay.RegisterCrypto(paypage.StdMux(checkoutMux))
+		pay.RegisterPromptPay(paypage.StdMux(checkoutMux))
 		router.CheckoutHost, router.CheckoutOrigin, router.Checkout = co.Host, strings.TrimRight(co.String(), "/"), custLimit.Wrap(checkoutMux)
 		tlsAllow.ExtraHosts = []string{co.Host}
 	}
@@ -531,7 +536,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	// OAuth for MCP clients: metadata, client registration, token and revocation.
 	oauthSrv := &oauth.Server{DB: db, Base: a.cfg.BaseURL.String(), TrustedProxies: a.cfg.TrustedProxies, Alerts: alerts, Logger: a.log}
-	dash, err := dashboard.New(dashboard.Options{OAuth: oauthSrv, Updater: updater, LogDB: dashLogs, LogRedact: dashRedact, DB: db, Box: box, Renderer: renderer, Themes: themes, MasterKey: a.cfg.MasterKey, PaymentSync: flow, Fees: feeSync, Holds: flow,
+	dash, err := dashboard.New(dashboard.Options{OAuth: oauthSrv, Updater: updater, LogDB: dashLogs, LogRedact: dashRedact, DB: db, Box: box, Renderer: renderer, Themes: themes, MasterKey: a.cfg.MasterKey, PaymentSync: flow, ThaiPay: thaiPay, Fees: feeSync, Holds: flow,
 		BaseURL: a.cfg.BaseURL, DevSkip2FA: a.cfg.DevSkip2FA, Logger: a.log,
 		TrustedProxies: a.cfg.TrustedProxies, Core: svc, Settings: set, Outbound: out, Invoice: inv, Connectors: conns, Disputes: disp, Recon: rec, Jobs: q,
 		Subscriptions: subs, PaymentLinks: links, Alerts: alertCenter, Location: a.cfg.Location,
