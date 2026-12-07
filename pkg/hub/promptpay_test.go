@@ -220,8 +220,26 @@ func promptPayAndroid(t *testing.T, serial, addr, path, token string, delivered 
 	adb(config, "shell", "run-as io.paymux.thai sh -c 'mkdir -p shared_prefs && cat > shared_prefs/bridge.xml'")
 	adb("", "shell", "am", "start", "-n", "io.paymux.thai/.SettingsActivity")
 	adb("", "shell", "cmd", "notification", "allow_listener", "io.paymux.thai/.BankNotifications")
-	time.Sleep(time.Second)
+	// The listener service rebinds asynchronously after force-stop; a
+	// notification posted before the bind completes is dropped for good.
+	bound := false
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		if strings.Contains(adb("", "shell", "dumpsys notification"),
+			"BankNotifications} (user 0): android.service.notification.INotificationListener") {
+			bound = true
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if !bound {
+		t.Fatal("the notification listener did not rebind after restart")
+	}
 	adb("", "emu", "sms", "send", "+66812345678", "Amount received 123.45 THB")
+	// One shell argument: adb joins multi-arg shell commands with spaces and
+	// the device shell re-splits them, truncating the notification text to the
+	// first word, which the bridge's incoming-credit filter then rejects.
+	// A rooted adbd (adb root) also makes this command fail outright with
+	// NameNotFoundException: root — run adb unroot before this test.
 	adb("", "shell", "cmd notification post -t 'Test bank' paymux-thai 'Amount received 123.45 THB'")
 	for deadline := time.Now().Add(35 * time.Second); time.Now().Before(deadline); {
 		if delivered() {
